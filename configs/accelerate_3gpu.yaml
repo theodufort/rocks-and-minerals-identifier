@@ -1,0 +1,15 @@
+# 3 x RTX A4000 (16 GB, Ampere) on one machine, plain DDP with bf16.
+# uv run accelerate launch --config_file configs/accelerate_3gpu.yaml -m mineral_id.cli train
+compute_environment: LOCAL_MACHINE
+distributed_type: MULTI_GPU
+num_machines: 1
+num_processes: 3
+gpu_ids: "0,1,2"
+mixed_precision: bf16
+machine_rank: 0
+main_training_function: main
+rdzv_backend: static
+same_network: true
+dynamo_config:
+  dynamo_backend: "NO"
+use_cpu: false

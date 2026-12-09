@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mineral label review</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <aside id="sidebar">
+    <header>
+      <h1>Mineral review</h1>
+      <div id="progress" class="muted"></div>
+    </header>
+    <section class="filters">
+      <label>Status
+        <select id="f-status">
+          <option value="any">Any</option>
+          <option value="unreviewed">Unreviewed</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="unsure">Unsure</option>
+        </select>
+      </label>
+      <label>Boxes
+        <select id="f-boxes">
+          <option value="any">Any</option>
+          <option value="with">With boxes</option>
+          <option value="without">Without boxes</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="f-suspect" /> Suspicious only
+        <span class="muted">(numeric/empty or very rare labels)</span></label>
+    </section>
+    <input id="class-search" type="search" placeholder="Search classes…" />
+    <div id="class-list-head" class="muted"></div>
+    <ul id="class-list"></ul>
+  </aside>
+
+  <main id="grid-view">
+    <div class="toolbar">
+      <h2 id="grid-title">All images</h2>
+      <span id="grid-count" class="muted"></span>
+      <span class="spacer"></span>
+      <button id="approve-page" title="Mark every unreviewed image shown here as approved">Approve unreviewed on page</button>
+    </div>
+    <p class="hint muted">Click an image to open it. Hover a tile for quick ✓ / ✗. Shift+click rejects.</p>
+    <div id="grid"></div>
+    <div class="pager"><button id="load-more">Load more</button></div>
+  </main>
+
+  <section id="detail" hidden>
+    <div class="detail-top">
+      <button id="back" title="Back to grid (Esc)">← Grid</button>
+      <span id="detail-pos" class="muted"></span>
+      <span class="spacer"></span>
+      <button id="prev" title="Previous (←)">‹ Prev</button>
+      <button id="next" title="Next (→)">Next ›</button>
+    </div>
+    <div class="detail-body">
+      <div id="canvas-wrap"><canvas id="canvas"></canvas></div>
+      <div class="detail-side">
+        <div class="field">
+          <label for="label-input">Label</label>
+          <input id="label-input" list="label-options" autocomplete="off" />
+          <datalist id="label-options"></datalist>
+          <div id="original-label" class="muted"></div>
+        </div>
+        <div class="status-buttons">
+          <button data-status="approved" class="ok" title="Approve & next (A)">✓ Approve <kbd>A</kbd></button>
+          <button data-status="rejected" class="bad" title="Reject & next (R)">✗ Reject <kbd>R</kbd></button>
+          <button data-status="unsure" title="Unsure & next (U)">? Unsure <kbd>U</kbd></button>
+        </div>
+        <div id="current-status" class="muted"></div>
+        <div class="field">
+          <label>Boxes <span id="box-source" class="muted"></span></label>
+          <ul id="box-list"></ul>
+          <div class="row">
+            <button id="clear-boxes">Clear boxes</button>
+            <button id="save">Save <kbd>S</kbd></button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="note">Note</label>
+          <textarea id="note" rows="2"></textarea>
+        </div>
+        <div class="help muted">
+          <b>Drawing:</b> drag on the image to add a box around each rock/mineral.
+          Click a box to select it; drag it to move, drag a corner to resize,
+          <kbd>Del</kbd> removes it. Dashed boxes are suggestions (auto-detected
+          upstream): approving confirms them, so fix or delete wrong ones first.<br />
+          <b>Keys:</b> <kbd>A</kbd> approve · <kbd>R</kbd> reject · <kbd>U</kbd> unsure ·
+          <kbd>←</kbd>/<kbd>→</kbd> navigate · <kbd>L</kbd> edit label · <kbd>Esc</kbd> grid
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
