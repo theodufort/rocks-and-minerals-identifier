@@ -66,6 +66,17 @@ Our own contributions on top of the sources:
   (box on the specimen, stable when the image is mirrored, matching the detector or
   covering the foreground). About 32k of the 62k rows now have boxes; the rest are mostly
   close-ups where the specimen fills the frame.
+- **Box checks on unreviewed rows**: every box on the ~32k unreviewed rows was cropped
+  and classified by the same vision model (specimen, scale cube, label, container, stand,
+  ...). Duplicate boxes and tiny boxes next to a much larger one were removed first (595
+  boxes). Boxes called a scale cube or label on both the crop and its mirror were removed
+  (1,805 boxes on 1,798 rows). The 603 rows with any other doubt were checked visually by
+  an AI assistant (Claude) rather than a person: stands, trays and label strips under the
+  specimen were removed (76 boxes), 16 large specimen boxes wrongly called scale or label
+  were restored, and 6 non-photographic or decorative images were marked `unsure`.
+  These rows are `approved` even though no person checked them.
+- **Box error rate**: a random sample of 100 unreviewed rows that passed the checks was
+  reviewed by a person; none needed a box change (0/100, 95% upper bound ≈ 3%).
 - **Metadata stripping** as described above.
 
 ## Citation

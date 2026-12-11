@@ -200,9 +200,12 @@ def train(cfg: TrainConfig) -> Path:
         model, optimizer, train_loader, val_loader
     )
     steps_per_epoch = math.ceil(len(train_loader) / cfg.grad_accum)
-    total_steps = steps_per_epoch * cfg.epochs
+    # A scheduler wrapped by accelerator.prepare steps once per process on every optimizer
+    # step, so size the schedule in those units. Without this, 3 GPUs finished the cosine
+    # schedule after a third of the epochs and trained the rest at LR 0.
+    sched_per_epoch = steps_per_epoch * accelerator.num_processes
     scheduler = _cosine_with_warmup(
-        optimizer, int(steps_per_epoch * cfg.warmup_epochs), total_steps
+        optimizer, int(sched_per_epoch * cfg.warmup_epochs), sched_per_epoch * cfg.epochs
     )
     scheduler = accelerator.prepare(scheduler)
     criterion = nn.CrossEntropyLoss(label_smoothing=cfg.label_smoothing)

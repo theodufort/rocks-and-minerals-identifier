@@ -10,6 +10,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from mineral_id.config import get_settings
@@ -744,7 +745,9 @@ def review_audit_sample(
         ann = store.get(i)
         ann.note = tag_note(ann.note, AUDIT_TAG, f"random sample (seed {seed})")
         store.put(ann)
-    console.print(f"tagged {len(picked)} of {len(pool):,} unflagged unreviewed rows as {AUDIT_TAG}")
+    console.print(
+        f"tagged {len(picked)} of {len(pool):,} unflagged unreviewed rows as {escape(AUDIT_TAG)}"
+    )
 
 
 @review_app.command("export")
