@@ -100,6 +100,10 @@ def data_push(
     branch: Annotated[str | None, typer.Option(help="Push to this branch instead of main.")] = None,
     public: Annotated[bool, typer.Option(help="Create the repo as public.")] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip the confirmation.")] = False,
+    card: Annotated[
+        Path | None,
+        typer.Option(help="Dataset card to use as README.md (default: ./dataset_card.md)."),
+    ] = Path("dataset_card.md"),
 ) -> None:
     """Upload a locally built dataset to the Hub."""
     from datasets import load_from_disk
@@ -111,8 +115,41 @@ def data_push(
     target = f"{repo}@{branch or 'main'}"
     if not yes:
         typer.confirm(f"Upload {path} to {target}?", abort=True)
-    push_dataset(ds, repo, private=not public, branch=branch, message=f"Upload {path.name}")
+    if card is not None and not card.is_file():
+        console.print(f"[yellow]no card at {card}; keeping the repo's README[/]")
+        card = None
+    push_dataset(
+        ds, repo, private=not public, branch=branch, message=f"Upload {path.name}", card=card
+    )
     console.print(f"[green]pushed[/] -> https://huggingface.co/datasets/{repo}")
+
+
+def _strip_image_metadata(ds):  # type: ignore[no-untyped-def]
+    """Losslessly drop EXIF/XMP/IPTC/comments from every image (see data.metadata)."""
+    import os
+
+    from datasets import Image
+
+    from mineral_id.data.metadata import strip_metadata
+
+    def strip(batch: dict) -> dict:  # type: ignore[type-arg]
+        return {
+            "image": [
+                {"bytes": strip_metadata(im["bytes"]), "path": None}
+                if im["bytes"] is not None
+                else im
+                for im in batch["image"]
+            ]
+        }
+
+    ds = ds.cast_column("image", Image(decode=False))
+    return ds.map(
+        strip,
+        batched=True,
+        batch_size=200,
+        num_proc=min(8, os.cpu_count() or 1),
+        desc="Stripping image metadata",
+    )
 
 
 @data_app.command("export-reviewed")
@@ -122,10 +159,14 @@ def data_export_reviewed(
     ] = None,
     revision: RevisionOpt = None,
     approved_only: Annotated[bool, typer.Option(help="Keep only approved rows.")] = False,
+    keep_metadata: Annotated[
+        bool, typer.Option(help="Keep EXIF/XMP/IPTC/comments embedded in the images.")
+    ] = False,
 ) -> None:
     """Write a corrected copy of the dataset: rejected rows removed, label fixes and boxes
-    applied, plus a `review_status` column. Push it afterwards with `data push`."""
-    from datasets import Dataset, Features, List, Value
+    applied, plus a `review_status` column. Image metadata (EXIF, XMP, IPTC, comments) is
+    stripped unless --keep-metadata. Push it afterwards with `data push`."""
+    from datasets import Dataset, Features, Image, List, Value
 
     from mineral_id.data.hub import load_train_split
     from mineral_id.data.prepare import collect_rows, dataset_boxes
@@ -143,6 +184,8 @@ def data_export_reviewed(
         approved_only=approved_only,
     )
     out_ds: Dataset = ds.select(rows.indices).select_columns(["image"])
+    if not keep_metadata:
+        out_ds = _strip_image_metadata(out_ds)
     out_ds = out_ds.add_column("label", rows.labels)  # type: ignore[arg-type]
     out_ds = out_ds.add_column("boxes", [[list(b) for b in bx] for bx in rows.boxes])  # type: ignore[arg-type]
     statuses = [(anns[i].status if i in anns else Status.UNREVIEWED).value for i in rows.indices]
@@ -150,7 +193,7 @@ def data_export_reviewed(
     out_ds = out_ds.cast(
         Features(
             {
-                "image": out_ds.features["image"],
+                "image": Image(),
                 "label": Value("string"),
                 "boxes": List(List(Value("float32"))),
                 "review_status": Value("string"),
@@ -241,6 +284,467 @@ def review_import_boxes(
             store.put(ann)
             written += 1
     console.print(f"[green]matched {matched:,} rows, wrote boxes for {written:,}[/]")
+
+
+def _answered_rows(log_dir: Path) -> set[int]:
+    """Rows answered (no request error) by an earlier vlm-boxes run that wrote to the DB."""
+    done: set[int] = set()
+    for old in log_dir.glob("*.jsonl"):
+        for line in old.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # a line cut off by a crash
+            if "error" not in rec and not rec.get("dry_run"):
+                done.add(int(rec["idx"]))
+    return done
+
+
+@review_app.command("vlm-boxes")
+def review_vlm_boxes(
+    base_url: Annotated[
+        str | None, typer.Option(help="OpenAI-compatible base URL, e.g. http://host:8000/v1.")
+    ] = None,
+    model: Annotated[str | None, typer.Option(help="Model name the server expects.")] = None,
+    api_key: Annotated[str | None, typer.Option(help="API key (default VLM_API_KEY).")] = None,
+    coords: Annotated[
+        str | None,
+        typer.Option(help="How the model writes coordinates: norm, norm1000 or pixel."),
+    ] = None,
+    max_side: Annotated[int, typer.Option(help="Longest side of the image sent.")] = 1024,
+    json_mode: Annotated[
+        bool, typer.Option(help="Send response_format=json_object (if the server supports it).")
+    ] = False,
+    extra_body: Annotated[
+        str | None,
+        typer.Option(
+            help="JSON merged into each request, e.g. "
+            '\'{"chat_template_kwargs": {"enable_thinking": false}}\' (default VLM_EXTRA_BODY).'
+        ),
+    ] = None,
+    stability: Annotated[
+        bool,
+        typer.Option(help="Also ask about the mirrored image and require the same box (2x cost)."),
+    ] = False,
+    start: Annotated[int, typer.Option(help="First row index.")] = 0,
+    limit: Annotated[int | None, typer.Option(help="Process at most N rows.")] = None,
+    indices: Annotated[
+        Path | None, typer.Option(help="JSON file with a list of row indices to process.")
+    ] = None,
+    missing_only: Annotated[
+        bool, typer.Option(help="Skip rows that already have boxes (review or dataset).")
+    ] = True,
+    overwrite: Annotated[bool, typer.Option(help="Replace boxes already in review.")] = False,
+    write: Annotated[
+        bool, typer.Option(help="Write accepted boxes to the review DB (else dry run).")
+    ] = True,
+    workers: Annotated[int, typer.Option(help="Parallel requests.")] = 4,
+    resume: Annotated[
+        bool,
+        typer.Option(help="Skip rows already answered in earlier logs (data/review/vlm/)."),
+    ] = False,
+    revision: RevisionOpt = None,
+) -> None:
+    """Draw boxes with a vision-language model behind an OpenAI-compatible server.
+
+    Every answer goes through deterministic checks (mineral_id.labeling.checks). Only
+    `accept`ed boxes are written, as `unreviewed` suggestions; `review` and `reject`
+    results are only logged. The full log (raw replies + every check) goes to
+    data/review/vlm/<timestamp>.jsonl.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from rich.progress import MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn
+
+    from mineral_id.data.hub import load_train_split
+    from mineral_id.data.prepare import dataset_boxes
+    from mineral_id.labeling import propose_boxes
+    from mineral_id.labeling.checks import Verdict
+    from mineral_id.labeling.vlm import VlmClient, VlmConfig
+    from mineral_id.review.app import ReviewData
+    from mineral_id.review.store import ReviewStore
+
+    s = get_settings()
+    cfg = VlmConfig.from_env(
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        coords=coords,
+        max_side=max_side,
+        json_mode=json_mode,
+        extra_body=json.loads(extra_body) if extra_body else None,
+    )
+    ds, sha = load_train_split(s, revision=revision)
+    store = ReviewStore(s.review_db)
+    store.bind_dataset(s.dataset_repo, sha, len(ds))
+    data = ReviewData.from_dataset(ds, store)
+    base = dataset_boxes(ds)
+    anns = store.all()
+
+    todo = (
+        [int(i) for i in json.loads(indices.read_text())]
+        if indices
+        else list(range(start, len(ds)))
+    )
+    if missing_only:
+        todo = [
+            i
+            for i in todo
+            if not (i in anns and anns[i].boxes) and not (base is not None and base[i])
+        ]
+    log_dir = s.review_db.parent / "vlm"
+    if resume:
+        done = _answered_rows(log_dir)
+        before = len(todo)
+        todo = [i for i in todo if i not in done]
+        console.print(f"resume: {before - len(todo):,} rows already answered, skipped")
+    if limit is not None:
+        todo = todo[:limit]
+    console.print(
+        f"{len(todo):,} rows -> {cfg.model} @ {cfg.base_url} (coords={cfg.coords.value}, "
+        f"stability={'on' if stability else 'off'}, {'write' if write else 'dry run'})"
+    )
+
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+    counts: Counter[str] = Counter()
+    written = 0
+    client = VlmClient(cfg)
+
+    def run(idx: int):  # type: ignore[no-untyped-def]
+        return propose_boxes(client, data.image_bytes(idx), stability=stability)
+
+    def status() -> str:
+        return (
+            f"accept {counts['accept']:,} | no box "
+            f"{counts['accept (no box)'] + counts['review (no box)']:,} | review "
+            f"{counts['review']:,} | reject {counts['reject'] + counts['reject (no box)']:,}"
+            f" | err {counts['error']:,}"
+        )
+
+    pool = ThreadPoolExecutor(workers)
+    try:
+        with (
+            log_path.open("w", encoding="utf-8", buffering=1) as log,  # line-buffered
+            Progress(
+                *Progress.get_default_columns(),
+                MofNCompleteColumn(),
+                TimeElapsedColumn(),
+                TextColumn("{task.fields[status]}"),
+                console=console,
+                refresh_per_second=2,
+            ) as progress,
+        ):
+            task = progress.add_task("labelling", total=len(todo), status=status())
+            futures = {pool.submit(run, i): i for i in todo}
+            for fut in as_completed(futures):
+                idx = futures[fut]
+                rec: dict[str, object] = {"idx": idx, "model": cfg.model, "dry_run": not write}
+                try:
+                    p = fut.result()
+                except Exception as exc:  # network errors, server 5xx…
+                    counts["error"] += 1
+                    rec["error"] = f"{type(exc).__name__}: {exc}"[:300]
+                    log.write(json.dumps(rec) + "\n")
+                    progress.update(task, advance=1, status=status())
+                    continue
+                verdict = p.report.verdict
+                counts[verdict.value + ("" if p.report.boxes else " (no box)")] += 1
+                rec |= {
+                    "reply": p.answer.text,
+                    "mirrored_reply": p.mirrored.text if p.mirrored else None,
+                    **p.report.to_dict(),
+                }
+                if write and verdict is Verdict.ACCEPT and p.report.boxes:
+                    ann = store.get(idx)
+                    if not ann.boxes or overwrite:
+                        ann.boxes = list(p.report.boxes)
+                        store.put(ann)
+                        written += 1
+                        rec["written"] = True
+                log.write(json.dumps(rec) + "\n")
+                progress.update(task, advance=1, status=status())
+    except KeyboardInterrupt:
+        console.print("[yellow]stopped[/]; run again with --resume to continue")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+        client.close()
+
+    table = Table("verdict", "rows")
+    for k, v in sorted(counts.items()):
+        table.add_row(k, f"{v:,}")
+    console.print(table)
+    console.print(f"[green]wrote {written:,} boxes[/] (unreviewed suggestions); log: {log_path}")
+
+
+def _unreviewed_with_boxes(store) -> dict[int, list]:  # type: ignore[no-untyped-def,type-arg]
+    from mineral_id.review.store import Status
+
+    return {
+        i: list(a.boxes)
+        for i, a in store.all().items()
+        if a.status is Status.UNREVIEWED and a.boxes
+    }
+
+
+@review_app.command("clean-boxes")
+def review_clean_boxes(
+    write: Annotated[bool, typer.Option(help="Write the changes (else only count).")] = False,
+) -> None:
+    """Remove duplicate boxes and tiny boxes next to a much bigger one (no model).
+
+    Only `unreviewed` rows are touched. Every change is logged to
+    data/review/cleanup/<timestamp>.jsonl and noted on the row ("[auto] removed ...").
+    """
+    import time
+
+    from mineral_id.labeling.cleanup import AUTO_TAG, clean_boxes, tag_note
+    from mineral_id.review.store import ReviewStore
+
+    s = get_settings()
+    store = ReviewStore(s.review_db)
+    rows = _unreviewed_with_boxes(store)
+    counts: Counter[str] = Counter()
+    log_dir = s.review_db.parent / "cleanup"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}{'' if write else '-dry'}.jsonl"
+    with log_path.open("w", encoding="utf-8") as log:
+        for idx, boxes in rows.items():
+            res = clean_boxes(boxes)
+            if not res.changed:
+                continue
+            counts["rows"] += 1
+            for _, why in res.removed:
+                counts[why] += 1
+            log.write(
+                json.dumps(
+                    {
+                        "idx": idx,
+                        "before": [list(b) for b in boxes],
+                        "after": [list(b) for b in res.boxes],
+                        "removed": [[list(b), w] for b, w in res.removed],
+                        "dry_run": not write,
+                    }
+                )
+                + "\n"
+            )
+            if write:
+                ann = store.get(idx)
+                ann.boxes = res.boxes
+                ann.note = tag_note(ann.note, AUTO_TAG, res.summary())
+                store.put(ann)
+    console.print(
+        f"{len(rows):,} unreviewed rows with boxes; {counts['rows']:,} changed: removed "
+        f"{counts['duplicate']:,} duplicate + {counts['tiny']:,} tiny boxes"
+        f" ({'written' if write else 'dry run, nothing written'}); log: {log_path}"
+    )
+
+
+def _done_rows(log_dir: Path) -> set[int]:
+    done: set[int] = set()
+    for old in log_dir.glob("*.jsonl"):
+        for line in old.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if "error" not in rec:
+                done.add(int(rec["idx"]))
+    return done
+
+
+@review_app.command("verify-boxes")
+def review_verify_boxes(
+    base_url: Annotated[
+        str | None, typer.Option(help="OpenAI-compatible base URL, e.g. http://host:8000/v1.")
+    ] = None,
+    model: Annotated[str | None, typer.Option(help="Model name the server expects.")] = None,
+    api_key: Annotated[str | None, typer.Option(help="API key (default VLM_API_KEY).")] = None,
+    extra_body: Annotated[
+        str | None, typer.Option(help="JSON merged into each request (default VLM_EXTRA_BODY).")
+    ] = None,
+    limit: Annotated[int | None, typer.Option(help="Check at most N rows.")] = None,
+    workers: Annotated[int, typer.Option(help="Parallel requests.")] = 2,
+    resume: Annotated[
+        bool, typer.Option(help="Skip rows already checked in data/review/verify/.")
+    ] = False,
+    revision: RevisionOpt = None,
+) -> None:
+    """Ask the vision model what each box's crop shows (specimen, scale cube, label…).
+
+    Read-only: answers and the resulting decision go to data/review/verify/<timestamp>.jsonl.
+    Apply them with `review apply-verify` (it skips rows edited since), so this can run on
+    another machine with a copy of the DB.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from rich.progress import MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn
+
+    from mineral_id.data.hub import load_train_split
+    from mineral_id.labeling.verify import check_boxes, check_to_dict, decide, load_image
+    from mineral_id.labeling.vlm import VlmClient, VlmConfig
+    from mineral_id.review.app import ReviewData
+    from mineral_id.review.store import ReviewStore
+
+    s = get_settings()
+    cfg = VlmConfig.from_env(
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        extra_body=json.loads(extra_body) if extra_body else None,
+    )
+    ds, sha = load_train_split(s, revision=revision)
+    store = ReviewStore(s.review_db)
+    store.bind_dataset(s.dataset_repo, sha, len(ds))
+    data = ReviewData.from_dataset(ds, store)
+    rows = _unreviewed_with_boxes(store)
+    todo = sorted(rows)
+    log_dir = s.review_db.parent / "verify"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    if resume:
+        done = _done_rows(log_dir)
+        before = len(todo)
+        todo = [i for i in todo if i not in done]
+        console.print(f"resume: {before - len(todo):,} rows already checked, skipped")
+    if limit is not None:
+        todo = todo[:limit]
+    n_boxes = sum(len(rows[i]) for i in todo)
+    console.print(f"{len(todo):,} rows / {n_boxes:,} boxes -> {cfg.model} @ {cfg.base_url}")
+
+    log_path = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+    counts: Counter[str] = Counter()
+    client = VlmClient(cfg)
+
+    def run(idx: int):  # type: ignore[no-untyped-def]
+        return check_boxes(client, load_image(data.image_bytes(idx)), rows[idx])
+
+    def status() -> str:
+        return (
+            f"ok {counts['ok']:,} | remove {counts['remove']:,} | flag {counts['flag']:,}"
+            f" | err {counts['error']:,}"
+        )
+
+    pool = ThreadPoolExecutor(workers)
+    try:
+        with (
+            log_path.open("w", encoding="utf-8", buffering=1) as log,
+            Progress(
+                *Progress.get_default_columns(),
+                MofNCompleteColumn(),
+                TimeElapsedColumn(),
+                TextColumn("{task.fields[status]}"),
+                console=console,
+                refresh_per_second=2,
+            ) as progress,
+        ):
+            task = progress.add_task("checking", total=len(todo), status=status())
+            futures = {pool.submit(run, i): i for i in todo}
+            for fut in as_completed(futures):
+                idx = futures[fut]
+                rec: dict[str, object] = {"idx": idx, "model": cfg.model, "boxes": rows[idx]}
+                try:
+                    checks = fut.result()
+                except Exception as exc:
+                    counts["error"] += 1
+                    rec["error"] = f"{type(exc).__name__}: {exc}"[:300]
+                else:
+                    d = decide(checks)
+                    counts["remove"] += bool(d.removed)
+                    counts["flag"] += bool(d.flags)
+                    counts["ok"] += not (d.removed or d.flags)
+                    rec |= {
+                        "checks": [check_to_dict(c) for c in checks],
+                        "removed": [[list(b), k] for b, k in d.removed],
+                        "flags": d.flags,
+                    }
+                log.write(json.dumps(rec) + "\n")
+                progress.update(task, advance=1, status=status())
+    except KeyboardInterrupt:
+        console.print("[yellow]stopped[/]; run again with --resume to continue")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+        client.close()
+    console.print(f"{status()}\nlog: {log_path}  (apply with `review apply-verify`)")
+
+
+@review_app.command("apply-verify")
+def review_apply_verify(
+    logs: Annotated[list[Path], typer.Argument(help="verify-boxes log file(s).")],
+    write: Annotated[bool, typer.Option(help="Write the changes (else only count).")] = False,
+) -> None:
+    """Apply verify-boxes results: drop boxes the model stably saw as a scale cube or label,
+    and flag rows with any other doubt ("[flag] ..." in the note; filter Flagged in the app).
+
+    A row is skipped if it was reviewed or its boxes changed since it was checked.
+    """
+    from mineral_id.labeling.cleanup import AUTO_TAG, FLAG_TAG, tag_note
+    from mineral_id.labeling.verify import check_from_dict, decide
+    from mineral_id.review.store import ReviewStore, Status
+
+    s = get_settings()
+    store = ReviewStore(s.review_db)
+    latest: dict[int, dict] = {}  # type: ignore[type-arg]
+    for path in logs:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            rec = json.loads(line)
+            if "error" not in rec:
+                latest[int(rec["idx"])] = rec
+    counts: Counter[str] = Counter()
+    for idx, rec in sorted(latest.items()):
+        ann = store.get(idx)
+        logged = [tuple(b) for b in rec["boxes"]]
+        if ann.status is not Status.UNREVIEWED or list(ann.boxes) != logged:
+            counts["skipped (changed since)"] += 1
+            continue
+        d = decide([check_from_dict(c) for c in rec["checks"]])  # re-decided: same rules
+        if not (d.removed or d.flags):
+            counts["ok"] += 1
+            continue
+        if d.removed:
+            counts["boxes removed"] += len(d.removed)
+            counts["rows with removals"] += 1
+            kinds = ", ".join(sorted({k for _, k in d.removed}))
+            ann.boxes = d.keep
+            ann.note = tag_note(ann.note, AUTO_TAG, f"removed {len(d.removed)} box(es): {kinds}")
+        if d.flags:
+            counts["rows flagged"] += 1
+            ann.note = tag_note(ann.note, FLAG_TAG, "; ".join(d.flags))
+        if write:
+            store.put(ann)
+    table = Table("result", "count")
+    for k, v in counts.items():
+        table.add_row(k, f"{v:,}")
+    console.print(table)
+    console.print("written" if write else "[yellow]dry run[/]: nothing written (use --write)")
+
+
+@review_app.command("audit-sample")
+def review_audit_sample(
+    n: Annotated[int, typer.Option(help="How many rows.")] = 100,
+    seed: int = 0,
+) -> None:
+    """Tag N random unreviewed rows with boxes as "[audit]" (filter Audit in the app).
+
+    Reviewing them measures the error rate of the machine boxes you did not look at.
+    """
+    import random
+
+    from mineral_id.labeling.cleanup import AUDIT_TAG, FLAG_TAG, tag_note
+    from mineral_id.review.store import ReviewStore
+
+    s = get_settings()
+    store = ReviewStore(s.review_db)
+    pool = sorted(
+        i for i, _ in _unreviewed_with_boxes(store).items() if FLAG_TAG not in store.get(i).note
+    )
+    picked = random.Random(seed).sample(pool, min(n, len(pool)))
+    for i in picked:
+        ann = store.get(i)
+        ann.note = tag_note(ann.note, AUDIT_TAG, f"random sample (seed {seed})")
+        store.put(ann)
+    console.print(f"tagged {len(picked)} of {len(pool):,} unflagged unreviewed rows as {AUDIT_TAG}")
 
 
 @review_app.command("export")

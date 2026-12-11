@@ -25,6 +25,8 @@ from mineral_id.data.prepare import dataset_boxes
 from mineral_id.review.store import Annotation, Box, ReviewStore, Status, clean_box
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
+# Note tags written by `review clean-boxes`, `apply-verify` and `audit-sample`.
+QUEUE_TAGS = {"flagged": "[flag]", "audit": "[audit]", "auto": "[auto]"}
 STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -133,6 +135,7 @@ def create_app(data: ReviewData) -> FastAPI:
         status: Literal["any", "unreviewed", "approved", "rejected", "unsure"] = "any",
         suspect: bool = False,
         boxes: Literal["any", "with", "without"] = "any",
+        queue: Literal["any", "flagged", "audit", "auto"] = "any",
         q: str | None = None,
         offset: Annotated[int, Query(ge=0)] = 0,
         limit: Annotated[int, Query(ge=1, le=500)] = 120,
@@ -152,6 +155,8 @@ def create_app(data: ReviewData) -> FastAPI:
             if status not in ("any", st.value):
                 continue
             if suspect and not (is_suspicious_label(lab) or counts[lab] < data.rare_threshold):
+                continue
+            if queue != "any" and (ann is None or QUEUE_TAGS[queue] not in ann.note):
                 continue
             if boxes != "any":
                 has = bool(data.boxes_for(i, ann)[0])

@@ -6,7 +6,7 @@ const THUMB = 256;
 
 const state = {
   classes: [],
-  filter: { label: null, status: "any", suspect: false, boxes: "any" },
+  filter: { label: null, status: "any", suspect: false, boxes: "any", queue: "any" },
   items: [], // grid tiles loaded so far
   total: 0,
   order: null, // full ordered list of matching indices (for prev/next)
@@ -80,7 +80,7 @@ $("#class-list").addEventListener("click", (e) => {
   reloadGrid();
 });
 $("#class-search").addEventListener("input", renderClasses);
-for (const [id, key] of [["#f-status", "status"], ["#f-boxes", "boxes"]]) {
+for (const [id, key] of [["#f-status", "status"], ["#f-boxes", "boxes"], ["#f-queue", "queue"]]) {
   $(id).addEventListener("change", (e) => {
     state.filter[key] = e.target.value;
     reloadGrid();
@@ -93,7 +93,9 @@ $("#f-suspect").addEventListener("change", (e) => {
 
 // ------------------------------------------------------------------- grid
 function query(offset) {
-  const p = new URLSearchParams({ offset, limit: PAGE, status: state.filter.status, boxes: state.filter.boxes });
+  const p = new URLSearchParams({
+    offset, limit: PAGE, status: state.filter.status, boxes: state.filter.boxes, queue: state.filter.queue,
+  });
   if (state.filter.label !== null) p.set("label", state.filter.label);
   if (state.filter.suspect) p.set("suspect", "true");
   return `/api/items?${p}`;

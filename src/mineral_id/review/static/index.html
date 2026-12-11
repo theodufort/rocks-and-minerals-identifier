@@ -29,6 +29,14 @@
           <option value="without">Without boxes</option>
         </select>
       </label>
+      <label>Queue
+        <select id="f-queue" title="[flag] / [audit] tags written by the box checks">
+          <option value="any">Any</option>
+          <option value="flagged">Flagged by checks</option>
+          <option value="audit">Audit sample</option>
+          <option value="auto">Auto-fixed</option>
+        </select>
+      </label>
       <label class="check"><input type="checkbox" id="f-suspect" /> Suspicious only
         <span class="muted">(numeric/empty or very rare labels)</span></label>
     </section>

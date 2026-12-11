@@ -56,14 +56,26 @@ def push_dataset(
     private: bool = True,
     branch: str | None = None,
     message: str = "Update dataset",
+    card: Path | None = None,
     settings: Settings | None = None,
 ) -> None:
+    """Upload `ds`. With `card`, that file becomes the repo README first; push_to_hub then
+    merges its own `dataset_info`/`configs` YAML into it, keeping the card's text."""
     s = settings or get_settings()
     if not s.hf_token:
         raise RuntimeError("HF_TOKEN is not set (put it in .env)")
+    api = HfApi(token=s.hf_token)
     if branch:
-        HfApi(token=s.hf_token).create_branch(
-            repo, branch=branch, repo_type="dataset", exist_ok=True
+        api.create_branch(repo, branch=branch, repo_type="dataset", exist_ok=True)
+    if card is not None:
+        api.create_repo(repo, repo_type="dataset", private=private, exist_ok=True)
+        api.upload_file(
+            path_or_fileobj=str(card),
+            path_in_repo="README.md",
+            repo_id=repo,
+            repo_type="dataset",
+            revision=branch,
+            commit_message="Update dataset card",
         )
     ds.push_to_hub(
         repo,
