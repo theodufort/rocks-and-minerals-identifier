@@ -10,17 +10,40 @@ from dataclasses import dataclass
 
 _WS = re.compile(r"\s+")
 
+# Names from the Minerals_type_images1 captions that are German or short forms of a
+# species also present (or better known) under its English mineral name. Only exact
+# synonyms: varieties such as agate or amethyst stay separate classes.
+LABEL_ALIASES: dict[str, str] = {
+    "analcim": "analcime",
+    "antimonite": "stibnite",
+    "cancrinit": "cancrinite",
+    "cobaltin": "cobaltite",
+    "elbait": "elbaite",
+    "labrador": "labradorite",
+    "nephritis": "nephrite",
+    "scheelit": "scheelite",
+    "vesuvian": "vesuvianite",
+}
+
+# Caption first words that are not a mineral: the species of these images is unknown.
+JUNK_LABELS = frozenset({"credit"})
+
 
 def normalize_label(raw: object) -> str:
-    """Lowercase, trim and collapse whitespace. `None` becomes an empty string."""
+    """Lowercase, trim, collapse whitespace and map known synonyms to one name.
+
+    `None` becomes an empty string.
+    """
     if raw is None:
         return ""
-    return _WS.sub(" ", str(raw)).strip().lower()
+    label = _WS.sub(" ", str(raw)).strip().lower()
+    return LABEL_ALIASES.get(label, label)
 
 
 def is_suspicious_label(label: str) -> bool:
-    """Labels that are almost certainly broken (empty or a leftover numeric class id)."""
-    return label == "" or label.isdigit()
+    """Labels that are almost certainly broken: empty, a leftover numeric class id, or a
+    caption word that is not a mineral name."""
+    return label == "" or label.isdigit() or label in JUNK_LABELS
 
 
 @dataclass(frozen=True)

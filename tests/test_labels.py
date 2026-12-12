@@ -5,6 +5,7 @@ from collections import Counter
 import pytest
 
 from mineral_id.data.labels import (
+    LABEL_ALIASES,
     build_label_maps,
     filter_rare_classes,
     is_suspicious_label,
@@ -17,6 +18,20 @@ def test_normalize_label() -> None:
     assert normalize_label("  Lapis   Lazuli ") == "lapis lazuli"
     assert normalize_label(None) == ""
     assert normalize_label(11) == "11"
+
+
+def test_normalize_label_maps_synonyms() -> None:
+    assert normalize_label("Cancrinit") == "cancrinite"
+    assert normalize_label("antimonite") == "stibnite"
+    assert normalize_label("cancrinite") == "cancrinite"
+    assert normalize_label("agate") == "agate"  # varieties are not merged
+    for alias, name in LABEL_ALIASES.items():
+        assert normalize_label(name) == name, f"{alias} -> {name} must not chain"
+
+
+def test_junk_labels_are_suspicious() -> None:
+    assert is_suspicious_label("credit")
+    assert not is_suspicious_label("quartz")
 
 
 def test_suspicious() -> None:
