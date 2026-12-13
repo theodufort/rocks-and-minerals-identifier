@@ -1,0 +1,81 @@
+{
+  "name": "small288-min20",
+  "status": "ok",
+  "notes": "Bigger model + 288 px: no gain over tiny 224.",
+  "dataset_revision": "a383f722097758a5969fbffbcc998e6d1713a236",
+  "classes": 340,
+  "config": {
+    "model": "convnext_small.in12k_ft_in1k",
+    "image_size": 288,
+    "epochs": 30,
+    "batch_size": 48,
+    "lr": 0.0004,
+    "weight_decay": 0.05,
+    "warmup_epochs": 1.0,
+    "label_smoothing": 0.1,
+    "min_per_class": 20,
+    "val_fraction": 0.1,
+    "seed": 42,
+    "crop": "all",
+    "approved_only": false,
+    "drop_suspicious": true,
+    "limit": null,
+    "revision": null,
+    "grad_accum": 1,
+    "compile": false,
+    "precision": "bf16"
+  },
+  "train": {
+    "epochs_run": 30,
+    "best_epoch": 29,
+    "best_val_top1": 0.6011,
+    "best_val_top5": 0.7858,
+    "last_val_top1": 0.6007,
+    "last_train_loss": 1.0362,
+    "last_val_loss": 2.0033
+  },
+  "eval": {
+    "classes": 340,
+    "val_images": 2414,
+    "accuracy": 0.6007,
+    "top5_accuracy": 0.7862,
+    "balanced_accuracy": 0.3553,
+    "macro": {
+      "precision": 0.3583,
+      "recall": 0.3553,
+      "f1": 0.3416
+    },
+    "weighted": {
+      "precision": 0.5935,
+      "recall": 0.6007,
+      "f1": 0.5893
+    },
+    "classes_never_predicted": 31,
+    "by_train_size": {
+      "18-49": {
+        "classes": 252,
+        "val_images": 527,
+        "accuracy": 0.277,
+        "macro_f1": 0.2574
+      },
+      "100-299": {
+        "classes": 36,
+        "val_images": 614,
+        "accuracy": 0.6466,
+        "macro_f1": 0.6253
+      },
+      "50-99": {
+        "classes": 36,
+        "val_images": 304,
+        "accuracy": 0.4474,
+        "macro_f1": 0.4657
+      },
+      "300+": {
+        "classes": 16,
+        "val_images": 969,
+        "accuracy": 0.7957,
+        "macro_f1": 0.7499
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "baseline-min20-lr0bug",
+  "status": "invalid",
+  "notes": "LR schedule hit 0 at epoch 10 on 3 GPUs (scheduler stepped per process); fixed in train.py. Do not compare.",
+  "dataset_revision": "a383f722097758a5969fbffbcc998e6d1713a236",
+  "classes": 340,
+  "config": {
+    "model": "convnext_tiny.in12k_ft_in1k",
+    "image_size": 224,
+    "epochs": 30,
+    "batch_size": 64,
+    "lr": 0.0004,
+    "weight_decay": 0.05,
+    "warmup_epochs": 1.0,
+    "label_smoothing": 0.1,
+    "min_per_class": 20,
+    "val_fraction": 0.1,
+    "seed": 42,
+    "crop": "all",
+    "approved_only": false,
+    "drop_suspicious": true,
+    "limit": null,
+    "revision": null,
+    "grad_accum": 1,
+    "compile": false,
+    "precision": "bf16"
+  },
+  "train": {
+    "epochs_run": 30,
+    "best_epoch": 10,
+    "best_val_top1": 0.5746,
+    "best_val_top5": 0.7974,
+    "last_val_top1": 0.5746,
+    "last_train_loss": 1.6509,
+    "last_val_loss": 1.919
+  },
+  "eval": null
+}

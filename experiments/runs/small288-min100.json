@@ -1,0 +1,75 @@
+{
+  "name": "small288-min100",
+  "status": "ok",
+  "notes": "Only classes with 100+ images (62 classes): not comparable with 338-class runs.",
+  "dataset_revision": "a383f722097758a5969fbffbcc998e6d1713a236",
+  "classes": 62,
+  "config": {
+    "model": "convnext_small.in12k_ft_in1k",
+    "image_size": 288,
+    "epochs": 30,
+    "batch_size": 48,
+    "lr": 0.0004,
+    "weight_decay": 0.05,
+    "warmup_epochs": 1.0,
+    "label_smoothing": 0.1,
+    "min_per_class": 100,
+    "val_fraction": 0.1,
+    "seed": 42,
+    "crop": "all",
+    "approved_only": false,
+    "drop_suspicious": true,
+    "limit": null,
+    "revision": null,
+    "grad_accum": 1,
+    "compile": false,
+    "precision": "bf16"
+  },
+  "train": {
+    "epochs_run": 30,
+    "best_epoch": 27,
+    "best_val_top1": 0.7267,
+    "best_val_top5": 0.9016,
+    "last_val_top1": 0.7238,
+    "last_train_loss": 0.8256,
+    "last_val_loss": 1.2086
+  },
+  "eval": {
+    "classes": 62,
+    "val_images": 1687,
+    "accuracy": 0.7267,
+    "top5_accuracy": 0.901,
+    "balanced_accuracy": 0.6519,
+    "macro": {
+      "precision": 0.7016,
+      "recall": 0.6519,
+      "f1": 0.6686
+    },
+    "weighted": {
+      "precision": 0.7305,
+      "recall": 0.7267,
+      "f1": 0.7238
+    },
+    "classes_never_predicted": 0,
+    "by_train_size": {
+      "100-299": {
+        "classes": 36,
+        "val_images": 614,
+        "accuracy": 0.6368,
+        "macro_f1": 0.6505
+      },
+      "300+": {
+        "classes": 16,
+        "val_images": 969,
+        "accuracy": 0.8008,
+        "macro_f1": 0.7603
+      },
+      "50-99": {
+        "classes": 10,
+        "val_images": 104,
+        "accuracy": 0.5673,
+        "macro_f1": 0.5866
+      }
+    }
+  }
+}

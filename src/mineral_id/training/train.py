@@ -21,6 +21,8 @@ from accelerate import Accelerator
 from accelerate.utils import set_seed
 from rich.console import Console
 from safetensors.torch import save_file
+from timm.data.mixup import Mixup
+from timm.loss.cross_entropy import SoftTargetCrossEntropy
 from torch import nn
 from torch.utils.data import DataLoader
 
@@ -63,6 +65,8 @@ class TrainConfig:
     grad_accum: int = 1
     compile: bool = False
     precision: str = "bf16"  # Ampere (RTX A4000) supports bf16; use fp16 on older GPUs
+    drop_path: float = 0.0  # stochastic depth rate passed to timm
+    mixup: float = 0.0  # probability of applying mixup/cutmix to a batch (0 = off)
 
 
 def _prepare_rows(
@@ -189,7 +193,9 @@ def train(cfg: TrainConfig) -> Path:
     )
     val_loader = DataLoader(val_set, batch_size=cfg.batch_size * 2, shuffle=False, **loader_kw)
 
-    model: nn.Module = timm.create_model(cfg.model, pretrained=True, num_classes=len(names))
+    model: nn.Module = timm.create_model(
+        cfg.model, pretrained=True, num_classes=len(names), drop_path_rate=cfg.drop_path
+    )
     model = model.to(memory_format=torch.channels_last)  # type: ignore[call-overload]
     if cfg.compile:
         model = torch.compile(model)  # type: ignore[assignment]
@@ -208,7 +214,15 @@ def train(cfg: TrainConfig) -> Path:
         optimizer, int(sched_per_epoch * cfg.warmup_epochs), sched_per_epoch * cfg.epochs
     )
     scheduler = accelerator.prepare(scheduler)
-    criterion = nn.CrossEntropyLoss(label_smoothing=cfg.label_smoothing)
+    criterion: nn.Module = nn.CrossEntropyLoss(label_smoothing=cfg.label_smoothing)
+    mixer: Mixup | None = None
+    if cfg.mixup > 0:
+        # Mixup/cutmix turns targets into soft labels and applies label smoothing itself.
+        mixer = Mixup(
+            mixup_alpha=0.8, cutmix_alpha=1.0, prob=cfg.mixup,
+            label_smoothing=cfg.label_smoothing, num_classes=len(names),
+        )  # fmt: skip
+        criterion = SoftTargetCrossEntropy()
 
     run_name = cfg.run_name or time.strftime("%Y%m%d-%H%M%S")
     run_dir = get_settings().runs_dir / run_name
@@ -228,8 +242,11 @@ def train(cfg: TrainConfig) -> Path:
         model.train()
         t0 = time.time()
         running = torch.zeros((), device=accelerator.device)
-        for step, (batch_images, targets) in enumerate(train_loader):
+        for step, (batch_images, batch_targets) in enumerate(train_loader):
             images = batch_images.to(memory_format=torch.channels_last)
+            targets = batch_targets
+            if mixer is not None:
+                images, targets = mixer(images, targets)
             with accelerator.accumulate(model):
                 loss = criterion(model(images), targets)
                 accelerator.backward(loss)

@@ -19,7 +19,9 @@ app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__)
 data_app = typer.Typer(no_args_is_help=True, help="Download, inspect, build and push the dataset.")
 review_app = typer.Typer(no_args_is_help=True, help="Label review UI and annotation tools.")
 app.add_typer(data_app, name="data")
+experiments_app = typer.Typer(no_args_is_help=True, help="Experiment registry (experiments/).")
 app.add_typer(review_app, name="review")
+app.add_typer(experiments_app, name="experiments")
 console = Console()
 
 RevisionOpt = Annotated[
@@ -786,6 +788,10 @@ def train(
     keep_suspicious: Annotated[bool, typer.Option(help="Keep numeric/empty labels.")] = False,
     grad_accum: int = 1,
     precision: Annotated[str, typer.Option(help="bf16 | fp16 | no (GPU only).")] = "bf16",
+    drop_path: Annotated[float, typer.Option(help="Stochastic depth rate.")] = 0.0,
+    mixup: Annotated[
+        float, typer.Option(help="Probability of mixup/cutmix per batch (0 = off).")
+    ] = 0.0,
     compile_model: Annotated[
         bool, typer.Option("--compile", help="torch.compile the model.")
     ] = False,
@@ -805,7 +811,7 @@ def train(
         min_per_class=min_per_class, val_fraction=val_fraction, num_workers=num_workers,
         crop=CropMode(crop), approved_only=approved_only, drop_suspicious=not keep_suspicious,
         grad_accum=grad_accum, compile=compile_model, precision=precision, limit=limit,
-        revision=revision,
+        revision=revision, drop_path=drop_path, mixup=mixup,
         run_name=run_name, seed=seed,
     )  # fmt: skip
     run_train(cfg)
@@ -829,6 +835,47 @@ def predict(
         console.print(f"[bold]{path}[/]")
         for label, p in preds:
             console.print(f"  {p:6.1%}  {label}")
+
+
+@app.command("evaluate")
+def evaluate_cmd(
+    checkpoint: Annotated[Path, typer.Argument(help="A run's best/ or last/ directory.")],
+    out: Annotated[
+        Path | None, typer.Option(help="Output directory (default: <run>/metrics).")
+    ] = None,
+    batch_size: int = 64,
+    num_workers: int = 6,
+) -> None:
+    """Accuracy, top-5, balanced accuracy, macro/weighted P/R/F1 and per-class scores
+    on the checkpoint's own validation split."""
+    from mineral_id.training.evaluate import evaluate_checkpoint
+
+    out_dir = out or checkpoint.parent / "metrics"
+    s = evaluate_checkpoint(checkpoint, out_dir, batch_size=batch_size, num_workers=num_workers)
+    m, w = s["macro"], s["weighted"]
+    console.print(
+        f"{s['classes']} classes, {s['val_images']:,} val images\n"
+        f"  accuracy {s['accuracy']:.1%}  top-5 {s['top5_accuracy']:.1%}  "
+        f"balanced {s['balanced_accuracy']:.1%}\n"
+        f"  macro    P {m['precision']:.1%}  R {m['recall']:.1%}  F1 {m['f1']:.1%}\n"
+        f"  weighted P {w['precision']:.1%}  R {w['recall']:.1%}  F1 {w['f1']:.1%}\n"
+        f"written to {out_dir}"
+    )
+
+
+@experiments_app.command("record")
+def experiments_record(
+    runs_dir: Annotated[
+        Path | None, typer.Option(help="Directory of runs (default: runs/).")
+    ] = None,
+    out: Annotated[Path, typer.Option(help="Tracked registry directory.")] = Path("experiments"),
+) -> None:
+    """Copy every run's parameters and metrics into experiments/ and rebuild the leaderboard."""
+    from mineral_id.config import get_settings
+    from mineral_id.experiments import record_runs
+
+    entries = record_runs(runs_dir or get_settings().runs_dir, out)
+    console.print(f"{len(entries)} runs in {out / 'runs'}; leaderboard {out / 'README.md'}")
 
 
 if __name__ == "__main__":  # `accelerate launch -m mineral_id.cli train ...`

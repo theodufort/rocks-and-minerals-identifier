@@ -200,6 +200,27 @@ Default: `convnext_tiny.in12k_ft_in1k`, 224 px, 64 images per GPU (effective bat
 AdamW, cosine LR with warmup, label smoothing, bf16. Each run writes `runs/<name>/best` and
 `last` (`model.safetensors` + `meta.json` with labels and config) and `history.json`.
 
+Regularisation is off by default: `--drop-path 0.1` adds stochastic depth and `--mixup 0.5`
+applies mixup or cutmix to half of the batches (soft targets, label smoothing included).
+
+To run several experiments in a row (one tmux session, safe to restart):
+
+```bash
+# queue.txt: one run per line, "<run-name> <train options...>"
+scripts/run_queue.sh queue.txt   # progress in runs/queue.log
+```
+
+Each finished run is evaluated and recorded. To do it by hand:
+
+```bash
+uv run mineral-id evaluate runs/<name>/best   # accuracy, top-5, macro/weighted P/R/F1, per class
+uv run mineral-id experiments record          # copy params + metrics into experiments/
+```
+
+`runs/` is git-ignored; `experiments/` is committed. `experiments/README.md` is the leaderboard
+and `experiments/runs/<name>.json` holds each run's full config and results. What the runs
+taught us is in [LEARNINGS.md](LEARNINGS.md).
+
 ```bash
 uv run mineral-id predict photo.jpg --checkpoint runs/<name>/best
 ```
